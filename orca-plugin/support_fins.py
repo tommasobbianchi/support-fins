@@ -99,7 +99,7 @@ def _cfg(key):
     except Exception as e:
         _log("config %s unreadable: %r" % (key, e))
         return None
-    return v[0] if isinstance(v, (list, tuple)) and v else v
+    return v
 
 
 def _nums(v):
@@ -112,9 +112,25 @@ def slicer_settings():
     lh = _nums(_cfg("layer_height"))
     if lh:
         out["layer_height"] = lh[0]
-    ft = str(_cfg("filament_type") or "").upper()
-    # PETG-family filaments weld to supports; everything else takes the PLA profile.
-    out["material"] = "petg" if ("PETG" in ft or "PCTG" in ft) else "pla"
+    raw = _cfg("filament_type")
+    if isinstance(raw, str) and raw.strip().startswith("["):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            pass
+    values = raw if isinstance(raw, (tuple,list)) else [raw]
+    materials = list(dict.fromkeys(t.strip(' "').upper() for v in values
+                                   for t in re.split(r"[,;]",str(v or "")) if t.strip(' "')))
+    out["materials"] = materials
+    families = set()
+    for material in materials:
+        if re.fullmatch(r"PLA(?:[ +_-].*)?",material):
+            families.add("pla")
+        elif re.fullmatch(r"(?:PETG|PCTG)(?:[ +_-].*)?",material):
+            families.add("petg")
+        else:
+            families.add("manual")
+    out["material"] = next(iter(families)) if len(families)==1 and "manual" not in families else None
     area = _nums(_cfg("printable_area"))        # "0x0,256x0,256x256,0x256"
     height = _nums(_cfg("printable_height"))
     if len(area) >= 4 and height:
@@ -299,8 +315,7 @@ def _load_dbus(path):
 
 
 def out_dir():
-    # The plugin audit hook allows writes under the data directory without a prompt.
-    d = os.path.join(_orca_data_dir() or os.path.expanduser("~"), "support_fins")
+    d = str(orca.host.plugin.storage())
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -380,21 +395,33 @@ if orca is not None:
                 data = base64.b64decode(message.get("b64") or "")
                 if len(data) < 84:
                     raise ValueError("empty STL")
-                path = os.path.join(out_dir(), name + "-fins.stl")
-                with open(path, "wb") as fh:
-                    fh.write(data)
+                folder = out_dir()
+                for index in range(1,10001):
+                    suffix = "" if index == 1 else f"-{index}"
+                    path = os.path.join(folder, name[:75] + "-fins" + suffix + ".stl")
+                    try:
+                        with open(path, "xb") as fh:
+                            fh.write(data)
+                        break
+                    except FileExistsError:
+                        continue
+                else:
+                    raise ValueError("No available filename")
             except Exception as e:
                 _log("result unreadable: %r" % e)
                 self.panel.post({"command": "loaded", "ok": False,
                                 "detail": "Could not read the finned part (%s)." % e})
                 return
-            ok, detail = load_in_orca(path)
+            try:
+                ok, detail = load_in_orca(path)
+            except Exception as exc:
+                ok, detail = False, str(exc)
             _log("result %d bytes -> %s %s" % (len(data), path, detail))
             if ok:
                 detail = ("Loaded onto the plate: %s\n\nThe original part is still "
                           "there -- delete it before slicing." % os.path.basename(path))
             else:
-                detail = "Saved %s but could not load it (%s)." % (os.path.basename(path), detail)
+                detail = "Saved %s but could not load it (%s)." % (path, detail)
             self.panel.post({"command": "loaded", "ok": ok, "detail": detail})
 
         def on_close(self):

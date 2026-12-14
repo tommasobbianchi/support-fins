@@ -8,6 +8,7 @@ import os
 import struct
 import sys
 import types
+import tempfile
 
 import numpy as np
 
@@ -108,6 +109,18 @@ def main():
     assert _json.loads(fw_json).startswith(open(os.path.join(build, "finworker.js"), encoding="utf-8").read()[:200])
 
     # ----------------------------------------------------- execute(), refresh, result
+    store = tempfile.TemporaryDirectory()
+    orca_mod.host.plugin = types.SimpleNamespace(storage=lambda: store.name)
+    config = {"layer_height": ["0.2"], "printable_height": ["256"],
+              "printable_area": ["0x0", "256x0", "256x240", "0x240"]}
+    orca_mod.host.preset_bundle = lambda: types.SimpleNamespace(full_config_value=config.get)
+    for materials, expected in [(["PLA", "PETG"], None), ("PETG;PCTG", "petg"),
+                                ('["PLA Silk","PLA"]', "pla"), ("TPU", None)]:
+        config["filament_type"] = materials
+        settings = sf.slicer_settings()
+        assert settings["material"] == expected
+        assert settings["volume"] == [256, 240, 256]
+
     sf._cfg = lambda key: {"layer_height": "0.2", "filament_type": "Petg",
                            "printable_area": "0x0,256x0,256x256,0x256",
                            "printable_height": "256"}[key]
@@ -145,6 +158,11 @@ def main():
     last = created["panel"].posts[-1]
     assert last["command"] == "loaded" and last["ok"] and "Loaded onto the plate" in last["detail"]
     assert "cu_be-fins.stl" in last["detail"]
+
+    s.on_message({"command": "result", "name": "cu/be", "b64": base64.b64encode(stl).decode()})
+    assert delivered[-1].endswith("cu_be-fins-2.stl")
+    assert os.path.dirname(delivered[-1]) == store.name
+    store.cleanup()
 
     # a bad result reports ok=False
     s.on_message({"command": "result", "name": "x", "b64": "AAAA"})
