@@ -205,7 +205,40 @@ if (window.orca && typeof window.orca.onMessage === 'function') {
   window.orca.postMessage({ command: 'ready' });
 }
 
+async function chooseFinMaterial(session){
+ const label=(session.materials||[]).join(' / ')||'Unknown material';
+ let note=document.getElementById('fin-material-note');
+ if(!note){
+   note=document.createElement('div');note.id='fin-material-note';
+   note.style.cssText='margin:5px 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere';
+   document.getElementById('material-fld').after(note);
+ }
+ note.textContent='OrcaSlicer · '+label;
+ if(session.material==='pla'||session.material==='petg')return session.material;
+ note.textContent+=' · Check support gaps manually.';
+ return new Promise(resolve=>{
+   const box=document.createElement('dialog');
+   box.id='fin-material-choice';
+   box.style.cssText='width:min(330px,88vw);padding:18px;border:1px solid #7894a0;border-radius:12px;background:Canvas;color:CanvasText;line-height:1.5;margin:auto;box-sizing:border-box;font:14px/1.5 system-ui;overflow-wrap:anywhere';
+   const heading=document.createElement('strong');heading.textContent='Choose support settings';
+   const msg=document.createElement('p');msg.textContent='Detected '+label+'. No single built-in preset matches. Choose a starting point for this part and review the support gap. Your filament in OrcaSlicer stays unchanged.';
+   box.append(heading,msg);
+   for(const [value,title] of [['pla','PLA baseline'],['petg','PETG baseline']]){
+     const button=document.createElement('button');button.type='button';button.textContent=title;
+     button.style.cssText='display:block;width:100%;margin:8px 0;padding:10px;white-space:normal;height:auto;background:#096b60;color:white;border:0;border-radius:6px;cursor:pointer';
+     button.onclick=()=>{box.close();box.remove();resolve(value)};
+     box.append(button);
+   }
+   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
+   cancel.onclick=()=>box.close();box.append(cancel);box.onclose=()=>{box.remove();resolve(null)};
+   document.body.append(box);box.showModal();
+ });
+}
+
+
 async function initOrca(session, objects) {
+  session.material = await chooseFinMaterial(session);
+  if (!session.material) return;
   if (session.layer_height) el('layer-height').value = session.layer_height;
   if (session.material) {
     el('material').value = session.material;
